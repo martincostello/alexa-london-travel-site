@@ -32,6 +32,7 @@
     <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="11.0.1" />
     <PackageVersion Include="Microsoft.AspNetCore.OpenApi" Version="11.0.1" />
     <PackageVersion Include="Microsoft.Azure.Cosmos" Version="3.65.0" />
+    <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
     <PackageVersion Include="Microsoft.DotNet.XliffTasks" Version="11.0.0-beta.26603.113" />
     <PackageVersion Include="Microsoft.Extensions.Diagnostics.ResourceMonitoring" Version="11.0.1" />
     <PackageVersion Include="Microsoft.Extensions.Http.Resilience" Version="11.0.1" />
