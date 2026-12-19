@@ -61,17 +61,7 @@ public sealed partial class DocumentCollectionInitializer(
             static (name, state) => new(() => state.Initializer.EnsureContainerExistsAsync(state.Client, name)),
             (Initializer: this, Client: client));
 
-        try
-        {
-            return await pending.Value.WaitAsync(cancellationToken);
-        }
-        finally
-        {
-            if (pending.Value.IsCompleted)
-            {
-                _pendingContainers.TryRemove(new(collectionName, pending));
-            }
-        }
+        return await pending.Value.WaitAsync(cancellationToken);
     }
 
     /// <summary>
@@ -85,8 +75,24 @@ public sealed partial class DocumentCollectionInitializer(
     /// </returns>
     private async Task<bool> EnsureContainerExistsAsync(CosmosClient client, string collectionName)
     {
-        var database = await GetOrCreateDatabaseAsync(client, CancellationToken.None);
-        return await CreateContainerAsync(collectionName, database, CancellationToken.None);
+        try
+        {
+            // Another operation may have completed between the caller checking
+            // whether the container exists and this operation being started.
+            if (_existingContainers.ContainsKey(collectionName))
+            {
+                return true;
+            }
+
+            var database = await GetOrCreateDatabaseAsync(client, CancellationToken.None);
+            return await CreateContainerAsync(collectionName, database, CancellationToken.None);
+        }
+        finally
+        {
+            // Remove the operation when it finishes, rather than when a caller observes
+            // the result, so that a failure is retried even if every caller stopped waiting.
+            _pendingContainers.TryRemove(collectionName, out _);
+        }
     }
 
     /// <summary>
