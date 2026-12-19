@@ -301,6 +301,70 @@ public class ResourceTests(TestServerFixture fixture, ITestOutputHelper outputHe
     }
 
     [Theory]
+    [InlineData("/", "script-src 'self' 'nonce-{nonce}' az416426.vo.msecnd.net cdnjs.cloudflare.com js.monitor.azure.com www.googletagmanager.com;style-src 'self' 'nonce-{nonce}' cdnjs.cloudflare.com fonts.googleapis.com;")]
+    [InlineData("/version", "script-src 'self' 'unsafe-inline' az416426.vo.msecnd.net cdnjs.cloudflare.com js.monitor.azure.com www.googletagmanager.com;style-src 'self' 'unsafe-inline' cdnjs.cloudflare.com fonts.googleapis.com;")]
+    public async Task Response_Has_Correct_Content_Security_Policy(string requestUri, string expectedSuffix)
+    {
+        // Arrange
+        string expected =
+            "default-src 'self' data:;" +
+            "img-src 'self' data: cdn.martincostello.com stats.g.doubleclick.net www.googletagmanager.com www.gravatar.com *.wp.com;" +
+            "font-src 'self' cdnjs.cloudflare.com fonts.googleapis.com fonts.gstatic.com;" +
+            "connect-src 'self' cdn.martincostello.com cdnjs.cloudflare.com dc.services.visualstudio.com region1.google-analytics.com stats.g.doubleclick.net www.google-analytics.com www.googletagmanager.com;" +
+            "media-src 'none';" +
+            "object-src 'none';" +
+            "child-src 'self';" +
+            "frame-ancestors 'none';" +
+            "form-action 'self' accounts.google.com api.twitter.com appleid.apple.com github.com layla.amazon.com login.microsoftonline.com na.account.amazon.com pitangui.amazon.com www.amazon.com;" +
+            "block-all-mixed-content;" +
+            "base-uri 'self';" +
+            "manifest-src 'self';" +
+            "worker-src 'self';" +
+            expectedSuffix;
+
+        using var client = Fixture.CreateClient();
+
+        // Act
+        using var response = await client.GetAsync(requestUri, CancellationToken);
+
+        // Assert
+        response.EnsureSuccessStatusCode();
+
+        if (response.Headers.TryGetValues("x-csp-nonce", out var nonces))
+        {
+            string nonce = nonces.ShouldHaveSingleItem();
+            nonce.ShouldNotBeNullOrWhiteSpace();
+
+            expected = expected.Replace("{nonce}", nonce, StringComparison.Ordinal);
+        }
+
+        expected.ShouldNotContain("{nonce}");
+
+        response.Headers.GetValues("content-security-policy").ShouldHaveSingleItem().ShouldBe(expected);
+        response.Headers.GetValues("content-security-policy-report-only").ShouldHaveSingleItem().ShouldBe(expected);
+    }
+
+    [Theory]
+    [InlineData("br")]
+    [InlineData("gzip")]
+    [InlineData("zstd")]
+    public async Task Html_Is_Compressed_Over_Https(string encoding)
+    {
+        // Arrange
+        using var client = Fixture.CreateClient();
+        client.DefaultRequestHeaders.AcceptEncoding.Add(new(encoding));
+
+        // Act
+        using var response = await client.GetAsync("/", CancellationToken);
+
+        // Assert
+        response.EnsureSuccessStatusCode();
+        response.RequestMessage!.RequestUri!.Scheme.ShouldBe(Uri.UriSchemeHttps);
+        response.Content!.Headers.ContentType?.MediaType.ShouldBe(MediaTypeNames.Text.Html);
+        response.Content.Headers.ContentEncoding.ShouldBe([encoding]);
+    }
+
+    [Theory]
     [InlineData("/foo/", HttpStatusCode.NotFound)]
     [InlineData("/error/", HttpStatusCode.InternalServerError)]
     [InlineData("/error/?id=200", HttpStatusCode.InternalServerError)]

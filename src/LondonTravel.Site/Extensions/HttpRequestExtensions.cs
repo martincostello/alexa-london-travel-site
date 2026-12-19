@@ -1,6 +1,7 @@
 // Copyright (c) Martin Costello, 2017. All rights reserved.
 // Licensed under the Apache 2.0 license. See the LICENSE file in the project root for full license information.
 
+using System.Collections.Concurrent;
 using MartinCostello.LondonTravel.Site.Options;
 
 namespace MartinCostello.LondonTravel.Site.Extensions;
@@ -11,6 +12,11 @@ namespace MartinCostello.LondonTravel.Site.Extensions;
 public static class HttpRequestExtensions
 {
     /// <summary>
+    /// A cache of the CDN URLs for content paths and the CDN they were built for. This field is read-only.
+    /// </summary>
+    private static readonly ConcurrentDictionary<string, (Uri Cdn, string Url)> _cdnContent = new(StringComparer.Ordinal);
+
+    /// <summary>
     /// Returns the canonical URI for the specified HTTP request with the optional path.
     /// </summary>
     /// <param name="request">The HTTP request to get the canonical URI from.</param>
@@ -20,17 +26,16 @@ public static class HttpRequestExtensions
     /// </returns>
     public static string Canonical(this HttpRequest request, string? path = null)
     {
-        string host = request.Host.ToString();
-        string[] hostSplit = host.Split(':');
+        var host = request.Host;
 
         var builder = new UriBuilder()
         {
-            Host = hostSplit[0],
+            Host = host.Host,
         };
 
-        if (hostSplit.Length > 1)
+        if (host.Port is { } port)
         {
-            builder.Port = int.Parse(hostSplit[1], CultureInfo.InvariantCulture);
+            builder.Port = port;
         }
 
         builder.Path = path ?? request.Path;
@@ -58,13 +63,26 @@ public static class HttpRequestExtensions
     {
         var cdn = options?.ExternalLinks?.Cdn;
 
-        // Prefer empty images to a NullReferenceException
         if (cdn == null)
         {
             return string.Empty;
         }
 
-        return $"{cdn}london-travel_{value.Content(contentPath)?.TrimStart('/')}";
+        if (string.IsNullOrEmpty(contentPath) || contentPath[0] == '~')
+        {
+            return BuildCdnContent(value, cdn, contentPath);
+        }
+
+        if (_cdnContent.TryGetValue(contentPath, out var cached) && ReferenceEquals(cached.Cdn, cdn))
+        {
+            return cached.Url;
+        }
+
+        string url = BuildCdnContent(value, cdn, contentPath);
+
+        _cdnContent[contentPath] = (cdn, url);
+
+        return url;
     }
 
     /// <summary>
@@ -101,4 +119,16 @@ public static class HttpRequestExtensions
 
         return result;
     }
+
+    /// <summary>
+    /// Builds the CDN URL for the specified resource.
+    /// </summary>
+    /// <param name="request">The current HTTP request.</param>
+    /// <param name="cdn">The base URI of the CDN.</param>
+    /// <param name="contentPath">The path of the content to get the CDN URL for.</param>
+    /// <returns>
+    /// The CDN URL for the specified resource.
+    /// </returns>
+    private static string BuildCdnContent(HttpRequest request, Uri cdn, string contentPath)
+        => $"{cdn}london-travel_{request.Content(contentPath)?.TrimStart('/')}";
 }

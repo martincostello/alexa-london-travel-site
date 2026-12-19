@@ -43,15 +43,15 @@ public interface IDocumentService
     Task<LondonTravelUser?> GetAsync(string id);
 
     /// <summary>
-    /// Gets any documents that match the specified predicate as an asynchronous operation.
+    /// Gets the first document, if any, that matches the specified predicate as an asynchronous operation.
     /// </summary>
-    /// <param name="predicate">A predicate to use to match documents of interest.</param>
+    /// <param name="predicate">A predicate to use to match the document of interest.</param>
     /// <param name="cancellationToken">The cancellation token to use.</param>
     /// <returns>
-    /// A <see cref="Task{TResult}"/> representing the asynchronous operation to query the
-    /// document store for matching documents of the specified type.
+    /// A <see cref="Task{TResult}"/> representing the asynchronous operation to query the document
+    /// store for the first matching document or <see langword="null"/> if no document matches.
     /// </returns>
-    Task<IEnumerable<LondonTravelUser>> GetAsync(
+    Task<LondonTravelUser?> GetFirstOrDefaultAsync(
         Expression<Func<LondonTravelUser, bool>> predicate,
         CancellationToken cancellationToken);
 

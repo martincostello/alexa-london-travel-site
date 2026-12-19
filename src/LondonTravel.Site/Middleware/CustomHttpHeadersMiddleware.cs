@@ -25,6 +25,11 @@ public sealed class CustomHttpHeadersMiddleware(
     IOptionsMonitor<SiteOptions> options)
 {
     /// <summary>
+    /// The name of the current machine. This field is read-only.
+    /// </summary>
+    private static readonly string _machineName = Environment.MachineName;
+
+    /// <summary>
     /// The options snapshot to use. This field is read-only.
     /// </summary>
     private readonly IOptionsMonitor<SiteOptions> _options = options;
@@ -45,9 +50,14 @@ public sealed class CustomHttpHeadersMiddleware(
     private readonly bool _isProduction = environment.IsProduction();
 
     /// <summary>
-    /// The base content security policy that does not contain any request-specific content.
+    /// The pre-computed content security policy that does not contain any request-specific content.
     /// </summary>
-    private volatile string? _baseContentSecurityPolicy;
+    private volatile ContentSecurityPolicyTemplate? _contentSecurityPolicy;
+
+    /// <summary>
+    /// The cached delegate to use to apply the HTTP response headers.
+    /// </summary>
+    private Func<object, Task>? _onStarting;
 
     /// <summary>
     /// Invokes the middleware asynchronously.
@@ -56,75 +66,10 @@ public sealed class CustomHttpHeadersMiddleware(
     /// <returns>
     /// A <see cref="Task"/> representing the actions performed by the middleware.
     /// </returns>
-    public async Task Invoke(HttpContext context)
+    public Task Invoke(HttpContext context)
     {
-        context.Response.OnStarting(() =>
-            {
-                context.Response.Headers.Remove(HeaderNames.Server);
-                context.Response.Headers.Remove(HeaderNames.XPoweredBy);
-
-                context.Response.Headers["Cross-Origin-Embedder-Policy"] = "unsafe-none";
-                context.Response.Headers["Cross-Origin-Opener-Policy"] = "same-origin";
-                context.Response.Headers["Cross-Origin-Resource-Policy"] = "same-origin";
-                context.Response.Headers["Permissions-Policy"] = "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()";
-                context.Response.Headers["Referrer-Policy"] = "no-referrer-when-downgrade";
-                context.Response.Headers.XContentTypeOptions = "nosniff";
-                context.Response.Headers["X-Download-Options"] = "noopen";
-                context.Response.Headers.XXSSProtection = "1; mode=block";
-
-                // Middleware (e.g. Identity) may have already set X-Frame-Options
-                context.Response.Headers.XFrameOptions = "DENY";
-
-                string? nonce = context.GetCspNonce();
-
-                if (nonce != null)
-                {
-                    context.Response.Headers["x-csp-nonce"] = nonce;
-                }
-
-                bool allowInlineStyles = context.InlineStylesAllowed();
-
-                string csp = BuildContentSecurityPolicy(nonce, allowInlineStyles);
-                string cspReport = csp;
-
-                if (_isProduction)
-                {
-                    csp += "upgrade-insecure-requests";
-                }
-
-                context.Response.Headers.ContentSecurityPolicy = csp;
-                context.Response.Headers.ContentSecurityPolicyReportOnly = cspReport;
-
-                if (context.Request.IsHttps)
-                {
-                    context.Response.Headers["Expect-CT"] = _expectCTValue;
-                }
-
-                context.Response.Headers["NEL"] = /*lang=json,strict*/@"{""report_to"":""default"",""max_age"":31536000,""include_subdomains"":false}";
-
-#if DEBUG
-                context.Response.Headers["X-Debug"] = "true";
-#endif
-
-                if (_environmentName != null)
-                {
-                    context.Response.Headers["X-Environment"] = _environmentName;
-                }
-
-                context.Response.Headers["X-Instance"] = Environment.MachineName;
-                context.Response.Headers["X-Request-Id"] = context.TraceIdentifier;
-                context.Response.Headers["X-Revision"] = GitMetadata.Commit;
-                context.Response.Headers.XUACompatible = "IE=edge";
-
-                if (!context.Response.Headers.ContainsKey(HeaderNames.Pragma))
-                {
-                    context.Response.Headers.Pragma = "no-cache";
-                }
-
-                return Task.CompletedTask;
-            });
-
-        await next(context);
+        context.Response.OnStarting(_onStarting ??= ApplyHeaders, context);
+        return next(context);
     }
 
     /// <summary>
@@ -209,67 +154,146 @@ public sealed class CustomHttpHeadersMiddleware(
     /// <summary>
     /// Builds the static Content Security Policy to use for the website.
     /// </summary>
+    /// <param name="options">The current site options.</param>
     /// <returns>
     /// A <see cref="string"/> containing the static Content Security Policy to use.
     /// </returns>
-    private string BuildStaticContentSecurityPolicy()
+    private static string BuildStaticContentSecurityPolicy(SiteOptions options)
     {
-        if (_baseContentSecurityPolicy is null)
+        string? cdn = GetCdnOriginForContentSecurityPolicy(options);
+
+        var policies = new Dictionary<string, IList<string>>()
         {
-            var options = _options.CurrentValue;
-            string? cdn = GetCdnOriginForContentSecurityPolicy(options);
+            ["default-src"] = [Csp.Self, Csp.Data],
+            ["img-src"] = [Csp.Self, Csp.Data, cdn],
+            ["font-src"] = [Csp.Self],
+            ["connect-src"] = [Csp.Self, cdn],
+            ["media-src"] = [Csp.None],
+            ["object-src"] = [Csp.None],
+            ["child-src"] = [Csp.Self],
+            ["frame-ancestors"] = [Csp.None],
+            ["form-action"] = [Csp.Self],
+            ["block-all-mixed-content"] = [],
+            ["base-uri"] = [Csp.Self],
+            ["manifest-src"] = [Csp.Self],
+            ["worker-src"] = [Csp.Self],
+        };
 
-            var policies = new Dictionary<string, IList<string>>()
-            {
-                ["default-src"] = [Csp.Self, Csp.Data],
-                ["img-src"] = [Csp.Self, Csp.Data, cdn],
-                ["font-src"] = [Csp.Self],
-                ["connect-src"] = [Csp.Self, cdn],
-                ["media-src"] = [Csp.None],
-                ["object-src"] = [Csp.None],
-                ["child-src"] = [Csp.Self],
-                ["frame-ancestors"] = [Csp.None],
-                ["form-action"] = [Csp.Self],
-                ["block-all-mixed-content"] = [],
-                ["base-uri"] = [Csp.Self],
-                ["manifest-src"] = [Csp.Self],
-                ["worker-src"] = [Csp.Self],
-            };
+        var builder = new StringBuilder();
 
-            var builder = new StringBuilder();
-
-            foreach (var pair in policies)
-            {
-                builder.Append(pair.Key);
-
-                var origins = pair.Value;
-
-                if (options.ContentSecurityPolicyOrigins != null &&
-                    options.ContentSecurityPolicyOrigins.TryGetValue(pair.Key, out var configOrigins))
-                {
-                    origins = [.. origins.Concat(configOrigins)];
-                }
-
-                origins = [.. origins.Where((p) => !string.IsNullOrWhiteSpace(p)).Distinct()];
-
-                if (origins.Count > 0)
-                {
-                    builder.Append(' ');
-                    builder.Append(string.Join(' ', origins));
-                }
-
-                builder.Append(';');
-            }
-
-            if (options?.ExternalLinks?.Reports?.ContentSecurityPolicy is { } reportUri)
-            {
-                builder.Append(CultureInfo.InvariantCulture, $"report-uri {reportUri};");
-            }
-
-            _baseContentSecurityPolicy = builder.ToString();
+        foreach (var pair in policies)
+        {
+            AppendDirective(builder, pair.Key, pair.Value, options);
         }
 
-        return _baseContentSecurityPolicy;
+        if (options?.ExternalLinks?.Reports?.ContentSecurityPolicy is { } reportUri)
+        {
+            builder.Append(CultureInfo.InvariantCulture, $"report-uri {reportUri};");
+        }
+
+        return builder.ToString();
+    }
+
+    /// <summary>
+    /// Appends a Content Security Policy directive to the specified <see cref="StringBuilder"/>.
+    /// </summary>
+    /// <param name="builder">The <see cref="StringBuilder"/> to append the directive to.</param>
+    /// <param name="name">The name of the directive.</param>
+    /// <param name="origins">The built-in origins for the directive.</param>
+    /// <param name="options">The current site options.</param>
+    private static void AppendDirective(StringBuilder builder, string name, IEnumerable<string> origins, SiteOptions options)
+    {
+        builder.Append(name);
+
+        if (options?.ContentSecurityPolicyOrigins != null &&
+            options.ContentSecurityPolicyOrigins.TryGetValue(name, out var configOrigins))
+        {
+            origins = origins.Concat(configOrigins);
+        }
+
+        foreach (string origin in origins.Where((p) => !string.IsNullOrWhiteSpace(p)).Distinct())
+        {
+            builder.Append(' ');
+            builder.Append(origin);
+        }
+
+        builder.Append(';');
+    }
+
+    /// <summary>
+    /// Applies the custom HTTP response headers to the response for the specified HTTP context.
+    /// </summary>
+    /// <param name="state">The current <see cref="HttpContext"/>.</param>
+    /// <returns>
+    /// A <see cref="Task"/> representing the operation to apply the headers.
+    /// </returns>
+    private Task ApplyHeaders(object state)
+    {
+        var context = (HttpContext)state;
+        var headers = context.Response.Headers;
+
+        headers.Remove(HeaderNames.Server);
+        headers.Remove(HeaderNames.XPoweredBy);
+
+        headers["Cross-Origin-Embedder-Policy"] = "unsafe-none";
+        headers["Cross-Origin-Opener-Policy"] = "same-origin";
+        headers["Cross-Origin-Resource-Policy"] = "same-origin";
+        headers["Permissions-Policy"] = "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()";
+        headers["Referrer-Policy"] = "no-referrer-when-downgrade";
+        headers.XContentTypeOptions = "nosniff";
+        headers["X-Download-Options"] = "noopen";
+        headers.XXSSProtection = "1; mode=block";
+
+        // Middleware (e.g. Identity) may have already set X-Frame-Options
+        headers.XFrameOptions = "DENY";
+
+        string? nonce = context.GetCspNonce();
+
+        if (nonce != null)
+        {
+            headers["x-csp-nonce"] = nonce;
+        }
+
+        bool allowInlineStyles = context.InlineStylesAllowed();
+
+        string cspReport = BuildContentSecurityPolicy(nonce, allowInlineStyles);
+        string csp = cspReport;
+
+        if (_isProduction)
+        {
+            csp = string.Concat(cspReport, "upgrade-insecure-requests");
+        }
+
+        headers.ContentSecurityPolicy = csp;
+        headers.ContentSecurityPolicyReportOnly = cspReport;
+
+        if (context.Request.IsHttps)
+        {
+            headers["Expect-CT"] = _expectCTValue;
+        }
+
+        headers["NEL"] = /*lang=json,strict*/@"{""report_to"":""default"",""max_age"":31536000,""include_subdomains"":false}";
+
+#if DEBUG
+        headers["X-Debug"] = "true";
+#endif
+
+        if (_environmentName != null)
+        {
+            headers["X-Environment"] = _environmentName;
+        }
+
+        headers["X-Instance"] = _machineName;
+        headers["X-Request-Id"] = context.TraceIdentifier;
+        headers["X-Revision"] = GitMetadata.Commit;
+        headers.XUACompatible = "IE=edge";
+
+        if (!headers.ContainsKey(HeaderNames.Pragma))
+        {
+            headers.Pragma = "no-cache";
+        }
+
+        return Task.CompletedTask;
     }
 
     /// <summary>
@@ -282,71 +306,15 @@ public sealed class CustomHttpHeadersMiddleware(
     /// </returns>
     private string BuildContentSecurityPolicy(string? nonce, bool allowInlineStyles)
     {
-        List<string> scriptDirectives = [Csp.Self];
-        List<string> styleDirectives = [Csp.Self];
-
-        var policies = new Dictionary<string, IList<string>>()
-        {
-            ["script-src"] = scriptDirectives,
-            ["style-src"] = styleDirectives,
-        };
-
-        if (allowInlineStyles)
-        {
-            styleDirectives.Add(Csp.UnsafeInline);
-        }
-
-        if (nonce != null)
-        {
-            string nonceDirective = $"'nonce-{nonce}'";
-
-            scriptDirectives.Add(nonceDirective);
-
-            // Unsafe inline does not work if a nonce is present
-            if (!allowInlineStyles)
-            {
-                styleDirectives.Add(nonceDirective);
-            }
-        }
-        else if (!_isProduction)
-        {
-            // Fix developer exception pages
-            scriptDirectives.Add(Csp.UnsafeInline);
-
-            // Prevent duplicate directives
-            if (!styleDirectives.Contains(Csp.UnsafeInline))
-            {
-                styleDirectives.Add(Csp.UnsafeInline);
-            }
-        }
-
         var options = _options.CurrentValue;
-        var builder = new StringBuilder(BuildStaticContentSecurityPolicy());
+        var template = _contentSecurityPolicy;
 
-        foreach (var pair in policies)
+        if (template is null || !ReferenceEquals(template.Options, options))
         {
-            builder.Append(pair.Key);
-
-            var origins = pair.Value;
-
-            if (options.ContentSecurityPolicyOrigins != null &&
-                options.ContentSecurityPolicyOrigins.TryGetValue(pair.Key, out var configOrigins))
-            {
-                origins = [.. origins.Concat(configOrigins)];
-            }
-
-            origins = [.. origins.Where((p) => !string.IsNullOrWhiteSpace(p)).Distinct()];
-
-            if (origins.Count > 0)
-            {
-                builder.Append(' ');
-                builder.Append(string.Join(' ', origins));
-            }
-
-            builder.Append(';');
+            _contentSecurityPolicy = template = new(options, _isProduction);
         }
 
-        return builder.ToString();
+        return template.Build(nonce, allowInlineStyles);
     }
 
     /// <summary>
@@ -373,5 +341,111 @@ public sealed class CustomHttpHeadersMiddleware(
         /// The directive to allow inline content.
         /// </summary>
         internal const string UnsafeInline = "'unsafe-inline'";
+    }
+
+    /// <summary>
+    /// A class representing a Content Security Policy where everything except any
+    /// nonce has been computed in advance, so that the only work required for each
+    /// HTTP request is at most a single string concatenation. This class cannot be inherited.
+    /// </summary>
+    private sealed class ContentSecurityPolicyTemplate
+    {
+        /// <summary>
+        /// The placeholder used to find where the nonce is inserted into the policy.
+        /// </summary>
+        private const string NoncePlaceholder = "'nonce-{0}'";
+
+        private readonly string _withoutNonce;
+        private readonly string _withoutNonceInlineStyles;
+        private readonly string[] _withNonce;
+        private readonly string[] _withNonceInlineStyles;
+
+        internal ContentSecurityPolicyTemplate(SiteOptions options, bool isProduction)
+        {
+            Options = options;
+
+            string basePolicy = BuildStaticContentSecurityPolicy(options);
+
+            _withoutNonce = Build(basePolicy, options, isProduction, hasNonce: false, allowInlineStyles: false);
+            _withoutNonceInlineStyles = Build(basePolicy, options, isProduction, hasNonce: false, allowInlineStyles: true);
+            _withNonce = Build(basePolicy, options, isProduction, hasNonce: true, allowInlineStyles: false).Split(NoncePlaceholder);
+            _withNonceInlineStyles = Build(basePolicy, options, isProduction, hasNonce: true, allowInlineStyles: true).Split(NoncePlaceholder);
+        }
+
+        /// <summary>
+        /// Gets the options the template was created from.
+        /// </summary>
+        internal SiteOptions Options { get; }
+
+        /// <summary>
+        /// Builds the Content Security Policy for the specified nonce, if any.
+        /// </summary>
+        /// <param name="nonce">The nonce value to use, if any.</param>
+        /// <param name="allowInlineStyles">Whether to allow the use of inline styles.</param>
+        /// <returns>
+        /// A <see cref="string"/> containing the Content Security Policy to use.
+        /// </returns>
+        internal string Build(string? nonce, bool allowInlineStyles)
+        {
+            if (nonce is null)
+            {
+                return allowInlineStyles ? _withoutNonceInlineStyles : _withoutNonce;
+            }
+
+            string[] parts = allowInlineStyles ? _withNonceInlineStyles : _withNonce;
+
+            // The nonce is used for scripts, and for styles unless inline styles are allowed
+            return parts.Length switch
+            {
+                2 => string.Concat(parts[0], "'nonce-", nonce, "'", parts[1]),
+                3 => string.Concat(parts[0], "'nonce-", nonce, "'", parts[1], "'nonce-", nonce, "'", parts[2]),
+                _ => string.Join($"'nonce-{nonce}'", parts),
+            };
+        }
+
+        private static string Build(
+            string basePolicy,
+            SiteOptions options,
+            bool isProduction,
+            bool hasNonce,
+            bool allowInlineStyles)
+        {
+            List<string> scriptDirectives = [Csp.Self];
+            List<string> styleDirectives = [Csp.Self];
+
+            if (allowInlineStyles)
+            {
+                styleDirectives.Add(Csp.UnsafeInline);
+            }
+
+            if (hasNonce)
+            {
+                scriptDirectives.Add(NoncePlaceholder);
+
+                // Unsafe inline does not work if a nonce is present
+                if (!allowInlineStyles)
+                {
+                    styleDirectives.Add(NoncePlaceholder);
+                }
+            }
+            else if (!isProduction)
+            {
+                // Fix developer exception pages
+                scriptDirectives.Add(Csp.UnsafeInline);
+
+                // Prevent duplicate directives
+                if (!styleDirectives.Contains(Csp.UnsafeInline))
+                {
+                    styleDirectives.Add(Csp.UnsafeInline);
+                }
+            }
+
+            var builder = new StringBuilder(basePolicy);
+
+            AppendDirective(builder, "script-src", scriptDirectives, options);
+            AppendDirective(builder, "style-src", styleDirectives, options);
+
+            return builder.ToString();
+        }
     }
 }

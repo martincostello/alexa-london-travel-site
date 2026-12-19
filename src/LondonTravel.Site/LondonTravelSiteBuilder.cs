@@ -47,7 +47,7 @@ public static class LondonTravelSiteBuilder
                 {
                     options.ApplicationName = "london-travel";
                     options.RequestTimeout = TimeSpan.FromSeconds(15);
-                    options.UseSystemTextJsonSerializerWithOptions = System.Text.Json.JsonSerializerOptions.Default;
+                    options.UseSystemTextJsonSerializerWithOptions = DocumentJsonSerializerContext.SerializerOptions;
 
                     var configuration = services.GetRequiredService<IConfiguration>();
 
@@ -200,9 +200,9 @@ public static class LondonTravelSiteBuilder
             builder.Services.AddResourceMonitoring();
         }
 
-        builder.Services.AddResponseCaching();
         builder.Services.AddResponseCompression((options) =>
         {
+            options.EnableForHttps = true;
             options.Providers.Add<ZstandardCompressionProvider>();
             options.Providers.Add<BrotliCompressionProvider>();
             options.Providers.Add<GzipCompressionProvider>();
@@ -232,7 +232,7 @@ public static class LondonTravelSiteBuilder
         builder.Services.AddTransient((p) => p.GetRequiredService<IOptionsMonitor<SiteOptions>>().CurrentValue.Authentication!.UserStore!);
         builder.Services.AddTransient((p) => p.GetRequiredService<IOptionsMonitor<SiteOptions>>().CurrentValue.Tfl!);
 
-        builder.Services.AddHttpClients();
+        builder.Services.AddHttpClients(builder.Configuration);
 
         builder.Services.AddApplicationAuthentication(builder.Configuration);
 

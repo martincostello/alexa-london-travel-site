@@ -39,12 +39,14 @@ public sealed class TflService(HttpClient client, IMemoryCache cache, TflOptions
     /// <inheritdoc />
     public async Task<ICollection<StopPoint>> GetStopPointsByLineAsync(string lineId, CancellationToken cancellationToken = default)
     {
-        var requestUri = CreateUri($"/Line/{lineId}/StopPoints");
-
         return await GetWithCachingAsync(
             $"TfL.{lineId}.StopPoints",
             ApplicationJsonSerializerContext.Default.ICollectionStopPoint,
-            () => client.GetAsync(requestUri, cancellationToken));
+            () =>
+            {
+                var requestUri = CreateUri($"/Line/{lineId}/StopPoints");
+                return client.GetAsync(requestUri, cancellationToken);
+            });
     }
 
     /// <summary>

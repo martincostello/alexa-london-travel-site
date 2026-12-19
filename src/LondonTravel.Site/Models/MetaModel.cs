@@ -11,6 +11,11 @@ namespace MartinCostello.LondonTravel.Site.Models;
 public sealed class MetaModel
 {
     /// <summary>
+    /// The review metadata, which is the same for every HTTP request. This field is read-only.
+    /// </summary>
+    private static readonly ReviewMetadataModel _reviews = BuildReviews();
+
+    /// <summary>
     /// Gets or sets the author.
     /// </summary>
     public string? Author { get; set; }
@@ -148,15 +153,23 @@ public sealed class MetaModel
         model.Title = $"{title} - {model.SiteName}";
         model.TwitterCard = "summary";
 
-        model.Reviews = BuildReviews();
+        model.Reviews = _reviews;
 
         return model;
     }
 
     private static ReviewMetadataModel BuildReviews()
     {
-        int[] scores = [2, 3, 3, 3, 4, 4, 5, 5, 5];
-        double average = Math.Round(scores.Average(), digits: 1);
+        ReadOnlySpan<int> scores = [2, 3, 3, 3, 4, 4, 5, 5, 5];
+
+        double total = 0;
+
+        foreach (int score in scores)
+        {
+            total += score;
+        }
+
+        double average = Math.Round(total / scores.Length, digits: 1);
 
         return new ReviewMetadataModel()
         {

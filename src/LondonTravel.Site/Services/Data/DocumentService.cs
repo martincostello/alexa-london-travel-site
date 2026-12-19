@@ -75,17 +75,19 @@ public sealed partial class DocumentService : IDocumentService
             _options.CollectionName,
             _options.DatabaseName);
 
-        document.Id = Guid.NewGuid().ToString();
+        string id = Guid.NewGuid().ToString();
+        document.Id = id;
 
-        var result = await container.CreateItemAsync(document);
+        // The Id is already known, so there is no need for the document to be returned
+        await container.CreateItemAsync(document, requestOptions: new() { EnableContentResponseOnWrite = false });
 
         Log.CreatedDocument(
             _logger,
             _options.CollectionName,
             _options.DatabaseName,
-            result.Resource.Id);
+            id);
 
-        return result.Resource.Id!;
+        return id;
     }
 
     /// <inheritdoc />
@@ -125,7 +127,7 @@ public sealed partial class DocumentService : IDocumentService
     }
 
     /// <inheritdoc />
-    public async Task<IEnumerable<LondonTravelUser>> GetAsync(
+    public async Task<LondonTravelUser?> GetFirstOrDefaultAsync(
         Expression<Func<LondonTravelUser, bool>> predicate,
         CancellationToken cancellationToken)
     {
@@ -136,24 +138,33 @@ public sealed partial class DocumentService : IDocumentService
             _options.CollectionName,
             _options.DatabaseName);
 
-        var queryable = container.GetItemLinqQueryable<LondonTravelUser>();
-        var iterator = queryable.Where(predicate).ToFeedIterator();
+        // All of the documents are in the same logical partition, so scope the query to it to
+        // avoid a cross-partition query, and only ask for one result as only one is ever used.
+        var requestOptions = new QueryRequestOptions()
+        {
+            MaxItemCount = 1,
+            PartitionKey = PartitionKey.None,
+        };
 
-        var documents = new List<LondonTravelUser>();
+        var queryable = container.GetItemLinqQueryable<LondonTravelUser>(requestOptions: requestOptions);
+        using var iterator = queryable.Where(predicate).ToFeedIterator();
 
-        while (iterator.HasMoreResults)
+        LondonTravelUser? document = null;
+
+        // A page of results may be empty even if there are more results
+        while (document is null && iterator.HasMoreResults)
         {
             var items = await iterator.ReadNextAsync(cancellationToken);
-            documents.AddRange(items.Resource);
+            document = items.Resource.FirstOrDefault();
         }
 
         Log.QueriedDocuments(
             _logger,
-            documents.Count,
+            document is null ? 0 : 1,
             _options.CollectionName,
             _options.DatabaseName);
 
-        return documents;
+        return document;
     }
 
     /// <inheritdoc />
@@ -161,7 +172,9 @@ public sealed partial class DocumentService : IDocumentService
     {
         var container = await GetContainerAsync();
 
-        var iterator = container.GetItemQueryIterator<int>("SELECT VALUE COUNT(1) FROM c");
+        using var iterator = container.GetItemQueryIterator<int>(
+            "SELECT VALUE COUNT(1) FROM c",
+            requestOptions: new() { PartitionKey = PartitionKey.None });
 
         if (!iterator.HasMoreResults)
         {
@@ -192,7 +205,7 @@ public sealed partial class DocumentService : IDocumentService
 
         try
         {
-            LondonTravelUser updated = await container.ReplaceItemAsync(document, id, requestOptions: requestOptions);
+            var response = await container.ReplaceItemAsync(document, id, requestOptions: requestOptions);
 
             Log.ReplacedDocument(
                 _logger,
@@ -200,7 +213,11 @@ public sealed partial class DocumentService : IDocumentService
                 _options.CollectionName,
                 _options.DatabaseName);
 
-            return updated;
+            // The document is not returned in the response to reduce the size
+            // of the payload, so update the ETag from the HTTP response headers.
+            document.ETag = response.ETag;
+
+            return document;
         }
         catch (CosmosException ex) when (ex.StatusCode == HttpStatusCode.PreconditionFailed)
         {
@@ -220,17 +237,13 @@ public sealed partial class DocumentService : IDocumentService
     /// </summary>
     /// <param name="etag">The value of the ETag.</param>
     /// <returns>
-    /// The created instance of <see cref="ItemRequestOptions"/>, if any.
+    /// The created instance of <see cref="ItemRequestOptions"/>.
     /// </returns>
-    private static ItemRequestOptions? GetOptionsForETag(string? etag)
+    private static ItemRequestOptions GetOptionsForETag(string? etag)
     {
-        if (etag == null)
-        {
-            return null;
-        }
-
         return new ItemRequestOptions()
         {
+            EnableContentResponseOnWrite = false,
             IfMatchEtag = etag,
         };
     }

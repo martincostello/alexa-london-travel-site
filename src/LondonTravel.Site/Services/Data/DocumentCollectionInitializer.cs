@@ -37,6 +37,11 @@ public sealed partial class DocumentCollectionInitializer(
     /// </summary>
     private readonly ConcurrentDictionary<string, bool> _existingContainers = new();
 
+    /// <summary>
+    /// The in-flight operations to check that containers exist. This field is read-only.
+    /// </summary>
+    private readonly ConcurrentDictionary<string, Lazy<Task<bool>>> _pendingContainers = new();
+
     /// <inheritdoc />
     public async Task<bool> EnsureCollectionExistsAsync(
         CosmosClient client,
@@ -51,9 +56,43 @@ public sealed partial class DocumentCollectionInitializer(
             return true;
         }
 
-        var database = await GetOrCreateDatabaseAsync(client, cancellationToken);
+        var pending = _pendingContainers.GetOrAdd(
+            collectionName,
+            static (name, state) => new(() => state.Initializer.EnsureContainerExistsAsync(state.Client, name)),
+            (Initializer: this, Client: client));
 
-        return await CreateContainerAsync(collectionName, database, cancellationToken);
+        return await pending.Value.WaitAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Ensures that the specified container exists as an asynchronous operation.
+    /// </summary>
+    /// <param name="client">The Cosmos client to use.</param>
+    /// <param name="collectionName">The name of the container.</param>
+    /// <returns>
+    /// A <see cref="Task{TResult}"/> representing the asynchronous operation to ensure the
+    /// container exists that returns <see langword="true"/> if it was created.
+    /// </returns>
+    private async Task<bool> EnsureContainerExistsAsync(CosmosClient client, string collectionName)
+    {
+        try
+        {
+            // Another operation may have completed between the caller checking
+            // whether the container exists and this operation being started.
+            if (_existingContainers.ContainsKey(collectionName))
+            {
+                return true;
+            }
+
+            var database = await GetOrCreateDatabaseAsync(client, CancellationToken.None);
+            return await CreateContainerAsync(collectionName, database, CancellationToken.None);
+        }
+        finally
+        {
+            // Remove the operation when it finishes, rather than when a caller observes
+            // the result, so that a failure is retried even if every caller stopped waiting.
+            _pendingContainers.TryRemove(collectionName, out _);
+        }
     }
 
     /// <summary>
