@@ -17,7 +17,7 @@ public sealed partial class AccountService(IDocumentService service, IMemoryCach
         {
             try
             {
-                user = (await service.GetAsync((p) => p.AlexaToken == accessToken, cancellationToken)).FirstOrDefault();
+                user = await service.GetFirstOrDefaultAsync((p) => p.AlexaToken == accessToken, cancellationToken);
             }
             catch (Exception ex)
             {

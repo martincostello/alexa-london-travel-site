@@ -79,15 +79,15 @@ internal sealed class InMemoryDocumentStore(UserStoreOptions options) : IDocumen
     }
 
     /// <inheritdoc />
-    public Task<IEnumerable<LondonTravelUser>> GetAsync(Expression<Func<LondonTravelUser, bool>> predicate, CancellationToken cancellationToken)
+    public Task<LondonTravelUser?> GetFirstOrDefaultAsync(Expression<Func<LondonTravelUser, bool>> predicate, CancellationToken cancellationToken)
     {
         var collection = EnsureCollection();
 
-        var results = collection.Get<LondonTravelUser>()
+        var result = collection.Get<LondonTravelUser>()
             .Where(predicate)
-            .AsEnumerable();
+            .FirstOrDefault();
 
-        return Task.FromResult(results);
+        return Task.FromResult(result);
     }
 
     /// <inheritdoc />

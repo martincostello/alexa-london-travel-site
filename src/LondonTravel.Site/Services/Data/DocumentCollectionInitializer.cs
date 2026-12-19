@@ -37,6 +37,11 @@ public sealed partial class DocumentCollectionInitializer(
     /// </summary>
     private readonly ConcurrentDictionary<string, bool> _existingContainers = new();
 
+    /// <summary>
+    /// The in-flight operations to check that containers exist. This field is read-only.
+    /// </summary>
+    private readonly ConcurrentDictionary<string, Lazy<Task<bool>>> _pendingContainers = new();
+
     /// <inheritdoc />
     public async Task<bool> EnsureCollectionExistsAsync(
         CosmosClient client,
@@ -51,9 +56,37 @@ public sealed partial class DocumentCollectionInitializer(
             return true;
         }
 
-        var database = await GetOrCreateDatabaseAsync(client, cancellationToken);
+        var pending = _pendingContainers.GetOrAdd(
+            collectionName,
+            static (name, state) => new(() => state.Initializer.EnsureContainerExistsAsync(state.Client, name)),
+            (Initializer: this, Client: client));
 
-        return await CreateContainerAsync(collectionName, database, cancellationToken);
+        try
+        {
+            return await pending.Value.WaitAsync(cancellationToken);
+        }
+        finally
+        {
+            if (pending.Value.IsCompleted)
+            {
+                _pendingContainers.TryRemove(new(collectionName, pending));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Ensures that the specified container exists as an asynchronous operation.
+    /// </summary>
+    /// <param name="client">The Cosmos client to use.</param>
+    /// <param name="collectionName">The name of the container.</param>
+    /// <returns>
+    /// A <see cref="Task{TResult}"/> representing the asynchronous operation to ensure the
+    /// container exists that returns <see langword="true"/> if it was created.
+    /// </returns>
+    private async Task<bool> EnsureContainerExistsAsync(CosmosClient client, string collectionName)
+    {
+        var database = await GetOrCreateDatabaseAsync(client, CancellationToken.None);
+        return await CreateContainerAsync(collectionName, database, CancellationToken.None);
     }
 
     /// <summary>

@@ -15,24 +15,21 @@ public static class HttpServiceCollectionExtensions
     /// Adds HTTP clients to the services.
     /// </summary>
     /// <param name="services">The <see cref="IServiceCollection"/> to add the services to.</param>
+    /// <param name="configuration">The current application configuration.</param>
     /// <returns>
     /// The value specified by <paramref name="services"/>.
     /// </returns>
-    public static IServiceCollection AddHttpClients(this IServiceCollection services)
+    public static IServiceCollection AddHttpClients(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddHttpClient()
                 .ConfigureHttpClientDefaults((p) => p.ApplyDefaultConfiguration());
 
-        using var serviceProvider = services.BuildServiceProvider();
-        var options = serviceProvider.GetRequiredService<SiteOptions>();
+        var providers = configuration.GetSection("Site:Authentication:ExternalProviders");
 
-        if (options.Authentication?.ExternalProviders is { } providers)
+        foreach (var provider in providers.GetChildren())
         {
-            foreach (string name in providers.Keys)
-            {
-                services.AddHttpClient(name)
-                        .ApplyRemoteAuthenticationConfiguration();
-            }
+            services.AddHttpClient(provider.Key)
+                    .ApplyRemoteAuthenticationConfiguration();
         }
 
         services.AddHttpClient<ITflService, TflService>("TfL", (provider, client) =>

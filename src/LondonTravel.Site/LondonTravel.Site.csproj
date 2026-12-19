@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
   <PropertyGroup>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
     <ContainerFamily>resolute-chiseled-extra</ContainerFamily>
     <Description>Website for the London Travel Amazon Alexa skill.</Description>
     <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>
@@ -8,6 +9,7 @@
     <NoWarn>$(NoWarn);CA1716</NoWarn>
     <OutputType>Exe</OutputType>
     <PreserveCompilationContext>true</PreserveCompilationContext>
+    <PublishReadyToRun>true</PublishReadyToRun>
     <PublishSelfContained>true</PublishSelfContained>
     <PyroscopeApplicationName>londontravel-martincostello</PyroscopeApplicationName>
     <RootNamespace>MartinCostello.LondonTravel.Site</RootNamespace>

@@ -95,8 +95,7 @@ public sealed class UserStore :
     {
         ArgumentNullException.ThrowIfNull(normalizedEmail);
 
-        var results = await _service.GetAsync((p) => p.EmailNormalized == normalizedEmail, cancellationToken);
-        return results.FirstOrDefault();
+        return await _service.GetFirstOrDefaultAsync((p) => p.EmailNormalized == normalizedEmail, cancellationToken);
     }
 
     /// <inheritdoc />
@@ -113,12 +112,10 @@ public sealed class UserStore :
         ArgumentNullException.ThrowIfNull(loginProvider);
         ArgumentNullException.ThrowIfNull(providerKey);
 
-        var results = await _service.GetAsync(
+        return await _service.GetFirstOrDefaultAsync(
             (p) => p.Logins.Contains(new LondonTravelLoginInfo() { LoginProvider = loginProvider, ProviderKey = providerKey, ProviderDisplayName = null }) ||
                    p.Logins.Contains(new LondonTravelLoginInfo() { LoginProvider = loginProvider, ProviderKey = providerKey, ProviderDisplayName = loginProvider }),
             cancellationToken);
-
-        return results.FirstOrDefault();
     }
 
     /// <inheritdoc />
@@ -126,8 +123,7 @@ public sealed class UserStore :
     {
         ArgumentNullException.ThrowIfNull(normalizedUserName);
 
-        var results = await _service.GetAsync((p) => p.UserNameNormalized == normalizedUserName, cancellationToken);
-        return results.FirstOrDefault();
+        return await _service.GetFirstOrDefaultAsync((p) => p.UserNameNormalized == normalizedUserName, cancellationToken);
     }
 
     /// <inheritdoc />
