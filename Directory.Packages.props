@@ -23,7 +23,7 @@
     <PackageVersion Include="BenchmarkDotNet" Version="0.16.0-preview.2" />
     <PackageVersion Include="GitHubActionsTestLogger" Version="3.0.6" />
     <PackageVersion Include="JustEat.HttpClientInterception" Version="6.0.0" />
-    <PackageVersion Include="MartinCostello.Logging.XUnit.v3" Version="0.7.1" />
+    <PackageVersion Include="MartinCostello.Logging.XUnit.v3" Version="0.7.2" />
     <PackageVersion Include="MartinCostello.OpenApi.Extensions" Version="3.0.0" />
     <PackageVersion Include="Microsoft.AspNetCore.Authentication.Google" Version="11.0.1" />
     <PackageVersion Include="Microsoft.AspNetCore.Authentication.MicrosoftAccount" Version="11.0.1" />
