@@ -41,7 +41,7 @@
     "typescript": "6.0.3",
     "vitest": "5.1.2",
     "webpack": "5.114.3",
-    "webpack-cli": "7.3.3",
+    "webpack-cli": "7.3.4",
     "webpack-remove-empty-scripts": "1.1.1"
   },
   "prettier": {
